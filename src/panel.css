@@ -1,0 +1,229 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+#panel {
+  margin: 0;
+  padding: 0;
+  color: var(--nt-text);
+  font-family: var(--nt-font);
+  font-size: var(--nt-font-size);
+  line-height: var(--nt-line-height);
+  -webkit-font-smoothing: antialiased;
+}
+
+.panel-card {
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px 8px;
+  border-radius: 20px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--nt-surface) 86%, var(--nt-primary) 14%) 0%,
+    color-mix(in srgb, var(--nt-surface) 95%, var(--nt-primary) 5%) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--nt-primary) 16%, transparent);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--nt-text) 4%, transparent),
+    0 8px 22px color-mix(in srgb, var(--nt-text) 6%, transparent);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 4px;
+  font-size: 0.8em;
+  font-weight: 700;
+  color: var(--nt-text);
+}
+
+.panel-head-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--nt-primary);
+  background: color-mix(in srgb, var(--nt-primary) 14%, var(--nt-surface));
+}
+
+.panel-title {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.01em;
+}
+
+.panel-count {
+  flex: none;
+  min-width: 24px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nt-primary) 12%, transparent);
+  color: var(--nt-primary);
+  font-size: 0.86em;
+  font-weight: 700;
+  text-align: center;
+}
+
+.p-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  margin: 0 -4px;
+  border-top: 1px solid color-mix(in srgb, var(--nt-outline-variant) 35%, transparent);
+  min-height: 60px;
+  border-radius: 12px;
+  transition: background 0.15s ease;
+}
+
+.panel-head + .p-row {
+  border-top: none;
+}
+
+.p-row:hover {
+  background: color-mix(in srgb, var(--nt-primary) 5%, transparent);
+}
+
+.p-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.85em;
+  line-height: 1;
+  background: color-mix(in srgb, var(--habit) 18%, var(--nt-surface));
+  color: var(--habit);
+  border: 1.5px solid color-mix(in srgb, var(--habit) 30%, transparent);
+}
+
+.p-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.p-name {
+  font-size: 0.95em;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.p-goal {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nt-primary) 10%, transparent);
+  font-size: 0.7em;
+  font-weight: 700;
+  color: var(--nt-primary);
+  white-space: nowrap;
+}
+
+.p-btn {
+  flex: none;
+  font-family: inherit;
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 0.12s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.p-done {
+  background: var(--nt-primary);
+  color: var(--nt-on-primary);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--nt-primary) 28%, transparent);
+}
+
+.p-done:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.p-done:active {
+  transform: translateY(0);
+}
+
+.p-skip {
+  background: color-mix(in srgb, var(--nt-surface) 55%, transparent);
+  color: var(--nt-text-variant);
+  border-color: color-mix(in srgb, var(--nt-outline-variant) 70%, transparent);
+}
+
+.p-skip:hover {
+  color: var(--nt-text);
+  background: var(--nt-press);
+}
+
+.p-skip:active {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel-card {
+    animation: rl-panel 0.24s ease both;
+  }
+
+  @keyframes rl-panel {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@media (max-width: 400px) {
+  .panel-card {
+    padding: 12px 12px 6px;
+    border-radius: 18px;
+  }
+
+  .p-row {
+    gap: 9px;
+    padding: 9px 2px;
+    margin: 0 -2px;
+    min-height: 56px;
+  }
+
+  .p-avatar {
+    width: 34px;
+    height: 34px;
+  }
+
+  .p-btn {
+    padding: 8px 12px;
+    font-size: 0.78em;
+  }
+}

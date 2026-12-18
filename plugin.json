@@ -1,0 +1,43 @@
+{
+  "name": {
+    "zh": "规律生活",
+    "en": "Regular Life"
+  },
+  "description": {
+    "zh": "按自己的节奏养成习惯：灵活计划、数值记录、每日打卡与连续天数",
+    "en": "Build habits your way: flexible schedules, numeric logs, daily check-ins and streaks"
+  },
+  "author": {
+    "name": "Meng-Yu-Li",
+    "url": "https://github.com/Meng-Yu-Li"
+  },
+  "version": "1.4.3",
+  "api": "1.0",
+  "categories": [
+    "habit",
+    "stats"
+  ],
+  "icon": "icon.svg",
+  "screens": [
+    "phone",
+    "computer"
+  ],
+  "pages": [
+    {
+      "id": "life",
+      "title": {
+        "zh": "规律生活",
+        "en": "Regular Life"
+      },
+      "icon": "icon.svg",
+      "file": "index.html"
+    }
+  ],
+  "panels": [
+    {
+      "id": "today",
+      "at": "next",
+      "file": "panel.html"
+    }
+  ]
+}
