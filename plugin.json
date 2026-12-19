@@ -11,7 +11,7 @@
     "name": "Meng-Yu-Li",
     "url": "https://github.com/Meng-Yu-Li"
   },
-  "version": "1.4.3",
+  "version": "1.5.0",
   "api": "1.0",
   "categories": [
     "habit",
@@ -39,5 +39,10 @@
       "at": "next",
       "file": "panel.html"
     }
+  ],
+  "screenshots": [
+    "screenshots/list.png",
+    "screenshots/settings.png",
+    "screenshots/edit.png"
   ]
 }
