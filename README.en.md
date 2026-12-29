@@ -2,22 +2,24 @@
 
 [简体中文](README.md)
 
-Track habits at your own pace. See the last seven days of check-ins, today’s progress and your streaks on one page.
+Track walks, reading, water intake and other habits in one weekly view. Check off a habit, add small amounts throughout the day or use Quick check-in on your phone or computer.
 
 ## How to use
 
-1. Open **Regular Life** in NextTodo’s plugin list and tap **New**. Enter a habit name, choose a schedule and start date, then tap **Save**. To track an amount, such as water intake, first turn on **Numeric habit** and enter a target and unit.
-2. Tap the check mark on the left or today’s dot to check in. For numeric habits, enter only the amount you’re adding. With a target of 20, entering 10 and then 3 shows 13/20 for today. Reaching or exceeding the target counts as done.
-3. Use ‹ › to browse weeks and tap an available dot to log a past day. Tap **Last 7 days** to return. You can’t log future dates. Tap a habit’s name to edit it or delete it along with its records.
-4. The panel at the top of **Up next** also lets you complete or skip habits still pending today, including flexible habits.
+1. Open **Regular Life** in NextTodo and select **New**. Enter a name, schedule and start date, then save. You can add a group, description, icon and colour. A filter appears above the week when you have two or more groups, including ungrouped habits.
+2. Tap the icon on the left or today’s dot to check in. Tap again to undo a regular check-in. For numeric habits, enter the amount to add. If you have logged 2 cups, adding 1 makes 3. **Fill to goal** brings the total up to the target. **Clear** removes the entire entry for the selected day.
+3. Use the arrows to browse weeks and tap an available past date to log it. Tap the date range to return to this week. Future dates and dates before the start are disabled. Tap a habit’s name to edit or delete it.
+4. Complete, log or skip habits in the **Up next** panel. Open **Quick check-in** from the main page, the phone app icon’s long-press menu or the desktop tray menu. Use **Log more** to add to numeric habits even after reaching the goal.
 
 ## Settings
 
-- **Schedule**: choose Daily, Weekdays, Every N days, N times a week or Flexible. Every N days can restart after each completion or follow a fixed interval. Flexible habits have no missed days. Schedule changes apply from today onwards.
-- **Start of week**: choose Sunday or Monday.
+- **Week starts on** sets Sunday or Monday for the week view and weekly goals. Open settings beside the page title or in the plugin details.
+- Choose **Daily**, **Weekdays**, **Every N days**, **N times a week** or **Flexible** when editing a habit. Intervals can follow a fixed schedule or restart after each completion. Schedule changes apply from today.
 
 ## FAQ
 
-- **What’s the difference between Total and Streak?** Total counts days with a record. Streak counts consecutive goals met, starting from yesterday if today’s goal is still pending. Weekly goals count consecutive weeks. The date beside the habit is the last time you met its target.
-- **Can I undo a skip?** Yes. Skipping breaks the streak and leaves the occurrence in the number due without counting it as done. Tap the red cross to undo. For Every N days, a grey cross marks a day when no check-in is due or available.
-- **Where are my records kept?** They’re in the plugin’s own storage and sync with your NextTodo account. The plugin makes no network requests and needs no extra permissions.
+- **What does Scheduled today count?** It shows goals met out of all habits scheduled today across all groups. Skipped habits stay in the total. Flexible habits appear in the panel and shortcut without counting toward scheduled goals.
+- **How do Total and Streak differ?** Total counts days with any record, including partial amounts. Streak counts consecutive goals met, or consecutive successful weeks for weekly goals. The date beside a habit is the last time you met its goal.
+- **Can I undo a skip?** Tap the red cross in the week view. A grey cross marks an unavailable interval day.
+- **Where is the shortcut?** This version requires NextTodo plugin API 1.10. On the web and HarmonyOS, open the shortcut from the Regular Life page.
+- **Where are my records kept?** In the plugin’s own storage, synced through your account. No extra permissions or direct network requests are needed.
