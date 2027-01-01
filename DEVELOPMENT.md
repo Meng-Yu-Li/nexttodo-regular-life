@@ -1,6 +1,10 @@
 # 规律生活开发说明
 
-规律生活 1.7.1 增加 NextTodo 同步、延期与置顶排序，需要 NextTodo 插件接口 1.10。仓库为 [nexttodo-regular-life](https://github.com/Meng-Yu-Li/nexttodo-regular-life)。
+规律生活 1.7.2 增加 NextTodo 同步、延期与置顶排序，需要 NextTodo 插件接口 1.10。仓库为 [nexttodo-regular-life](https://github.com/Meng-Yu-Li/nexttodo-regular-life)。
+
+## 1.7.2 改动
+
+- 更新 `screenshots/list.png`、`settings.png`、`edit.png`：在无真实设备的环境下，用模拟宿主按 390×844 渲染当前版本界面，展示置顶星标、延期按钮、延期箭头与「已延期」标签、设置页同步/延期开关和编辑表单。不是真机截图，发布前可按需替换为真机截图。
 
 ## 1.7.1 改动
 
