@@ -50,6 +50,8 @@ export interface Settings {
   syncEnabled: boolean;
   /** Offer the postpone action on pending habits. Existing deferrals stay valid when off. */
   deferEnabled: boolean;
+  /** Show the star to pin habits to the top. Existing pinned habits keep their spot when off. */
+  pinEnabled: boolean;
 }
 
 /** A pending occurrence moved to a later day: snoozed on [from, to), due on `to`. */
@@ -240,13 +242,15 @@ export async function loadStore(todayOnly?: string): Promise<Store> {
   let weekStart: 0 | 1 = 0;
   let syncEnabled = false;
   let deferEnabled = false;
+  let pinEnabled = false;
   if (rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings)) {
-    const rs = rawSettings as { weekStart?: unknown; syncEnabled?: unknown; deferEnabled?: unknown };
+    const rs = rawSettings as { weekStart?: unknown; syncEnabled?: unknown; deferEnabled?: unknown; pinEnabled?: unknown };
     if (rs.weekStart === 1) weekStart = 1;
     if (rs.syncEnabled === true) syncEnabled = true;
     if (rs.deferEnabled === true) deferEnabled = true;
+    if (rs.pinEnabled === true) pinEnabled = true;
   }
-  return { habits, logs, skips, deferrals, settings: { weekStart, syncEnabled, deferEnabled } };
+  return { habits, logs, skips, deferrals, settings: { weekStart, syncEnabled, deferEnabled, pinEnabled } };
 }
 
 export async function saveHabit(h: Habit): Promise<void> {

@@ -23,7 +23,7 @@ const entries = {
   "habit:water": { ...base, id: "water", name: "喝水", group: "健康", color: "blue", numeric: true, goal: {target:20,unit:"杯"} },
   "habit:book": { ...base, id: "book", name: "阅读", group:"学习", color: "purple",
     rules:[{from:"2026-12-01",plan:{type:"free"}}] },
-  "log:water:2026-12-29": 10, "log:walk:2026-12-28":1, settings:{weekStart:0,other:42,syncEnabled:true,deferEnabled:true}
+  "log:water:2026-12-29": 10, "log:walk:2026-12-28":1, settings:{weekStart:0,other:42,syncEnabled:true,deferEnabled:true,pinEnabled:true}
 };
 const testStyles = `
   :root { --nt-text:#192434; --nt-text-variant:#525e70; --nt-surface-low:#edf1f6;
@@ -364,14 +364,14 @@ try {
   console.log("PASS multi-day deferral arrows and cancel mid-window restores today");
 
   // Turning the postpone feature off hides the postpone actions on the page and in the panel, keeping skip and pin.
-  const noDefer=await frame("page",{ ...entries, settings:{weekStart:0,deferEnabled:false} });
+  const noDefer=await frame("page",{ ...entries, settings:{weekStart:0,deferEnabled:false,pinEnabled:true} });
   await noDefer.waitForSelector(".habit");
   assert.equal(await noDefer.locator(".postpone-btn").count(),0);
   assert.equal(await noDefer.locator(".skip-btn").count(),3);
   assert.equal(await noDefer.locator(".pin-btn").count(),3);
   await checkLayout(noDefer,"no postpone");
   await noDefer.close();
-  const noDeferPanel=await frame("panel",{ ...entries, settings:{weekStart:0,deferEnabled:false} });
+  const noDeferPanel=await frame("panel",{ ...entries, settings:{weekStart:0,deferEnabled:false,pinEnabled:true} });
   await noDeferPanel.waitForSelector(".p-row");
   assert.equal(await noDeferPanel.locator(".p-postpone").count(),0);
   assert.equal(await noDeferPanel.locator(".p-skip").count(),3);
@@ -381,7 +381,7 @@ try {
   // Pin toggles above unpinned habits; drag moves a row within its group without rewriting others.
   const orderedEntries=Object.fromEntries([["a","甲"],["b","乙"],["c","丙"]].map(([id,name],i)=>["habit:"+id,
     {...base,id,name,order:i,createdAt:i+1}]));
-  const sortPage=await frame("page", orderedEntries);
+  const sortPage=await frame("page", { ...orderedEntries, settings:{weekStart:0,pinEnabled:true} });
   await sortPage.waitForSelector(".drag-hint");
   assert.equal(await sortPage.locator(".habit").count(),3);
   await sortPage.locator('.habit[data-habit-id="c"] .pin-btn').click();
@@ -411,27 +411,46 @@ try {
 
   const settings=await frame("settings");
   await select(settings,"nt-segmented","1");
-  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:true});
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:true,pinEnabled:true});
   assert.equal(await settings.getAttribute(".sync-toggle","aria-checked"),"true");
   assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"true");
+  assert.equal(await settings.getAttribute(".pin-toggle","aria-checked"),"true");
   await settings.click(".defer-toggle");
   await settings.waitForFunction(()=>db.settings.deferEnabled===false);
-  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:false});
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:false,pinEnabled:true});
   assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"false");
+  await settings.click(".pin-toggle");
+  await settings.waitForFunction(()=>db.settings.pinEnabled===false);
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:false,pinEnabled:false});
+  assert.equal(await settings.getAttribute(".pin-toggle","aria-checked"),"false");
   await settings.click(".sync-toggle");
   await settings.waitForFunction(()=>db.settings.syncEnabled===false);
-  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:false,deferEnabled:false});
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:false,deferEnabled:false,pinEnabled:false});
   assert.equal(await settings.getAttribute(".sync-toggle","aria-checked"),"false");
   await settings.click(".sync-toggle");
   await settings.waitForFunction(()=>db.settings.syncEnabled===true);
   await settings.click(".defer-toggle");
   await settings.waitForFunction(()=>db.settings.deferEnabled===true);
   assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"true");
+  await settings.click(".pin-toggle");
+  await settings.waitForFunction(()=>db.settings.pinEnabled===true);
+  assert.equal(await settings.getAttribute(".pin-toggle","aria-checked"),"true");
   await checkLayout(settings,"settings");
   const freshSettings=await frame("settings",{ settings:{weekStart:0} });
   assert.equal(await freshSettings.getAttribute(".sync-toggle","aria-checked"),"false");
   assert.equal(await freshSettings.getAttribute(".defer-toggle","aria-checked"),"false");
+  assert.equal(await freshSettings.getAttribute(".pin-toggle","aria-checked"),"false");
   await freshSettings.close();
+
+  // Pin is off by default: no star buttons, plain drag hint; existing pinned habits still sort first.
+  const pinOff=await frame("page",{ ...orderedEntries, "habit:p":{...base,id:"p",name:"置顶项",order:5,createdAt:9,pinned:true}, settings:{weekStart:0} });
+  await pinOff.waitForSelector(".habit");
+  assert.equal(await pinOff.locator(".pin-btn").count(),0);
+  assert.equal(await pinOff.locator(".drag-hint").textContent(),"长按拖动调整顺序");
+  assert.equal(await pinOff.locator(".habit").first().getAttribute("data-habit-id"),"p");
+  await checkLayout(pinOff,"pin feature off");
+  await pinOff.close();
+  console.log("PASS pin feature switch hides star and keeps existing pinned order");
   const long = "Long habit title ".repeat(10);
   const many=await frame("page",Object.fromEntries(Array.from({length:80},(_,i)=>["habit:"+i,
     {...base,id:String(i),name:i===0?long:base.name+i,group:i%2?"组一":"组二"}])));

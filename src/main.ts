@@ -79,7 +79,7 @@ interface AppState {
 }
 
 const state: AppState = {
-  store: { habits: [], logs: new Map(), skips: new Set(), deferrals: new Map(), settings: { weekStart: 0, syncEnabled: false, deferEnabled: false } },
+  store: { habits: [], logs: new Map(), skips: new Set(), deferrals: new Map(), settings: { weekStart: 0, syncEnabled: false, deferEnabled: false, pinEnabled: false } },
   view: "list",
   form: null,
   group: null,
@@ -288,7 +288,7 @@ function renderList(): HTMLElement {
   page.append(matrix);
   const pinnedCount = visible.filter((h) => h.pinned).length;
   if (pinnedCount > 1 || visible.length - pinnedCount > 1) {
-    page.append(el("div", "drag-hint", t.dragHint));
+    page.append(el("div", "drag-hint", store.settings.pinEnabled ? t.dragHint : t.dragHintPlain));
   }
   return page;
 }
@@ -364,14 +364,16 @@ function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HT
   info.append(nameLine, meta);
 
   const actions = el("div", "row-actions");
-  const pinBtn = el("button", "pin-btn");
-  pinBtn.type = "button";
-  pinBtn.setAttribute("aria-pressed", String(h.pinned === true));
-  pinBtn.setAttribute("aria-label", t.pinAria(h.name, h.pinned === true));
-  pinBtn.title = h.pinned ? t.pinnedTitle : t.pinTitle;
-  pinBtn.append(icon("star", 18));
-  pinBtn.onclick = () => void togglePin(h);
-  actions.append(pinBtn);
+  if (store.settings.pinEnabled) {
+    const pinBtn = el("button", "pin-btn");
+    pinBtn.type = "button";
+    pinBtn.setAttribute("aria-pressed", String(h.pinned === true));
+    pinBtn.setAttribute("aria-label", t.pinAria(h.name, h.pinned === true));
+    pinBtn.title = h.pinned ? t.pinnedTitle : t.pinTitle;
+    pinBtn.append(icon("star", 18));
+    pinBtn.onclick = () => void togglePin(h);
+    actions.append(pinBtn);
+  }
   if (pendingToday(h, store, today)) {
     const postponeBtn = store.settings.deferEnabled ? action(t.postpone, "text", "postpone-btn") : null;
     if (postponeBtn) {
@@ -521,7 +523,7 @@ async function cancelDefer(h: Habit): Promise<void> {
 const writingOrder = new Set<string>();
 
 async function togglePin(h: Habit): Promise<void> {
-  if (writingOrder.has(h.id)) return;
+  if (!state.store.settings.pinEnabled || writingOrder.has(h.id)) return;
   writingOrder.add(h.id);
   try {
     const raw = await nt.storage.get(habitKey(h.id));

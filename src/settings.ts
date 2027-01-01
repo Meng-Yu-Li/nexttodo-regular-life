@@ -83,6 +83,10 @@ const refresh = watchStore(root, store => {
       t.deferLabel, t.deferHint,
       toggle("defer-toggle", store.settings.deferEnabled, t.deferLabel, () => void write({ deferEnabled: !store.settings.deferEnabled })),
     ),
+    featureRow(
+      t.pinLabel, t.pinHint,
+      toggle("pin-toggle", store.settings.pinEnabled, t.pinLabel, () => void write({ pinEnabled: !store.settings.pinEnabled })),
+    ),
   );
   features.append(fbody);
 

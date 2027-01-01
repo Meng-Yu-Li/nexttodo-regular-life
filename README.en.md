@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Track walks, reading, water intake and other habits in one weekly view. Check off a habit, add small amounts throughout the day or use Quick check-in on your phone or computer. Today’s pending habits are mirrored into NextTodo, can be postponed by a chosen number of days, and can be pinned and dragged into order.
+Track walks, reading, water intake and other habits in one weekly view. Check off a habit, add small amounts throughout the day or use Quick check-in on your phone or computer. Today’s pending habits are mirrored into NextTodo, can be postponed by a chosen number of days, and can be dragged into order, with an optional star-to-pin switch.
 
 ## How to use
 
@@ -12,7 +12,7 @@ Track walks, reading, water intake and other habits in one weekly view. Check of
 4. Complete, log, postpone or skip habits in the **Up next** panel. Open **Quick check-in** from the main page, the phone app icon’s long-press menu or the desktop tray menu. Use **Log more** to add to numeric habits even after reaching the goal.
 5. Today’s pending habits are synced into the plugin’s own **规律生活** folder in NextTodo, where they appear in the folder and in **Up next**. Ticking a synced task counts as today’s check-in; checking in or skipping inside Regular Life ticks or removes the task. Unticking it in NextTodo undoes that check-in (for a numeric habit filled automatically, the value before the fill is restored). Unfinished synced tasks disappear the next day, and a task you delete in NextTodo is not recreated that day.
 6. A habit still pending today can be **postponed** by 1–365 days (with 1, 2, 3 and 7-day shortcuts). While postponed it is not due, not missed and does not break the streak; it comes back in today’s list, the panel and NextTodo on the target day, where it can be postponed again. Tapping **Postponed** on the habit cancels the postponement and makes it pending today again.
-7. Tap the star beside a habit to pin it above the rest; tapping it again puts it back in its original position. Long-press (or drag with a mouse) to reorder within the pinned or unpinned group; the order is saved on release.
+7. Turn on **Pin habits with a star** in Settings → Features (off by default) to show a star beside each habit; tapping it pins the habit above the rest, and tapping again puts it back in its original position. Turning the switch off hides the star; habits already pinned stay on top. Long-press (or drag with a mouse) to reorder within the pinned or unpinned group; the order is saved on release.
 
 ## Settings
 

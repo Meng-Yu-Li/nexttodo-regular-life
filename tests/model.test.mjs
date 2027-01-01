@@ -50,10 +50,12 @@ test("legacy keys work with same-key edits, records and settings", async () => {
   assert.deepEqual(daySummary(after, date, 1), { done: 1, due: 1 });
   assert.equal(after.settings.syncEnabled, false);
   assert.equal(after.settings.deferEnabled, false);
-  map.set("settings", { weekStart: 0, syncEnabled: true, deferEnabled: true });
+  assert.equal(after.settings.pinEnabled, false);
+  map.set("settings", { weekStart: 0, syncEnabled: true, deferEnabled: true, pinEnabled: true });
   const on = await loadStore();
   assert.equal(on.settings.syncEnabled, true);
   assert.equal(on.settings.deferEnabled, true);
+  assert.equal(on.settings.pinEnabled, true);
 });
 
 test("numeric updates read fresh amounts, preserve excess and reject stale inputs", async () => {
