@@ -3,6 +3,7 @@ import type { FolderColor, FolderIcon } from "@nexttodo/plugin";
 const icons = {
   chevronLeft: "chevron-left", chevronRight: "chevron-right", plus: "plus",
   check: "check", calendar: "calendar", x: "x", sprout: "leaf",
+  star: "star", clock: "clock",
 } as const;
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -35,6 +36,26 @@ export function icon(name: keyof typeof icons, size = 18): HTMLElement {
   node.setAttribute("name", icons[name]);
   node.setAttribute("size", String(size));
   return node;
+}
+
+/** A drawn right arrow, independent of the active theme font. */
+export function arrowRight(size = 16, cls = "dot-arrow-svg"): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", cls);
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.4");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M4.5 12h14M12.5 5.5 19 12l-6.5 6.5");
+  svg.append(path);
+  return svg;
 }
 
 const preset = /^(red|orange|amber|yellow|lime|green|teal|cyan|blue|indigo|purple|pink|brown|gray)$/;

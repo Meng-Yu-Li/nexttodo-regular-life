@@ -1,6 +1,15 @@
 # 规律生活开发说明
 
-规律生活 1.6.1 已在本地定版，标签为 `v1.6.1`，需要 NextTodo 插件接口 1.10。仓库为 [nexttodo-regular-life](https://github.com/Meng-Yu-Li/nexttodo-regular-life)。
+规律生活 1.7.1 增加 NextTodo 同步、延期与置顶排序，需要 NextTodo 插件接口 1.10。仓库为 [nexttodo-regular-life](https://github.com/Meng-Yu-Li/nexttodo-regular-life)。
+
+## 1.7.1 改动
+
+- 同步：新增后台入口 `background.html`（`src/background.ts` + `src/sync.ts`）。插件创建并管理自己的 `edit` 文件夹「规律生活」（`show: ["tree","next"]`，图标 target），今日待打卡（以及延期到目标日的事项）各建一条 NextTodo 事项，截止为对应日期，标题为习惯名，描述取自习惯描述。因为读写的是插件自己的文件夹，仍然不需要 `read`/`write` 权限。
+- 双向完成：后台约每分钟核对一次，并在可见性变化、`online`、`pageshow` 时立即核对；页面/面板在打卡、放弃、数值、延期、编辑或删除习惯后也会立即请求一次。NextTodo 勾选 → 写打卡（数值型补足目标，记录补足前的值以便取消勾选时恢复）；取消勾选 → 撤销打卡；在 NextTodo 放弃 → 记放弃；在 NextTodo 删除事项或删除文件夹 → 当天不再重建（`syncgone:<habitId>:<date>`）；当天未完成的同步事项在次日删除，已完成事项保留并最多保留 6 天映射以支持撤销。文件夹归档时暂停同步。多个习惯首次同步超过每分钟写入上限时，下一轮会按标题和日期认领已建好的事项，避免重复创建。
+- 延期：`defer:<habitId>` 保存 `{from,to}`；`[from,to)` 内不计应完成、不算漏打、不占今日计划，`to` 当天强制到期（自由打卡仍不占计划名额）。连续天数跳过延期区间；滚动间隔在延期到目标日期间不重置，目标日完成可接上之前的连续记录。延期对话框 id 为 `postpone`（复用 `panel.html`），提供 1/2/3/7 天快捷选项与 1–365 天输入校验。
+- 置顶与排序：习惯可选 `pinned: true`，排序先按置顶再按 `order`、`createdAt`。置顶按钮在每行右侧（星标），不改动 `order`，取消置顶回到原位置。长按（触屏 260ms）或鼠标横向/纵向移动超过 9px 后在列表内直接拖动，只在同置顶状态的行之间调整；松手用相邻顺序的中点写回被拖习惯的 `order`（通常只写 1 个键），间距不足时再重排全部习惯。沿用四象限/记一记的无残影拖拽：原行变淡、目标行描边或底边提示。
+- 设置开关：`Settings` 新增 `syncEnabled` 与 `deferEnabled`（缺省均为 `false`，旧数据升级后两项新功能默认关闭，需在设置页打开）。设置页新增「功能」卡片，两个自绘开关按钮（`role="switch"`）写入 `settings` 时保留其他字段。关闭同步后，后台下一次核对会删除插件追踪的同步事项并清理 `sync:*`/`syncgone:*`（保留 `syncFolder`，重新开启会复用原文件夹并重建当天事项）；关闭延期只隐藏主页面和面板的「延期」入口，已有延期继续生效。
+- 测试：`tests/model.test.mjs` 新增置顶排序、延期区间/目标日/自由打卡/滚动间隔及延期清理；`tests/browser.mjs` 新增后台同步（文件夹、双向完成、数值补足与恢复、放弃、删除墓碑、跨日滚动、延期移动、页面打卡即时同步）、延期对话框、延期展示、置顶与拖拽排序。测试可在没有 Edge 的机器上设 `BROWSER_PATH` 指定 Chromium。
 
 ## 1.6.1 定版记录
 
@@ -32,13 +41,14 @@ npm run dev
 
 1.5.0 仅提交了打包后的页面。1.6.0 从历史标签 v1.4.3 恢复开发源码，升级前重建的 index.html、panel.html 与 v1.5.0 发布包逐字节相同。
 
-- `plugin.json` 声明主页 life、面板 today、设置页、快捷入口 checkin 和数值对话框 amount。快捷入口和 Android 键盘调用使用 1.10 接口，无新增权限和后台。
+- `plugin.json` 声明主页 life、面板 today、设置页、后台 background、快捷入口 checkin 和对话框 amount、postpone。1.7.0 起使用后台入口（约每分钟同步），仍无任何权限。
 - `src/main.ts` 负责周表、筛选和习惯编辑。`src/panel.ts` 依照 nt.context.place 分派面板、小窗和数值对话框。主页面和面板通过 nt.ui.dialog 打开数值输入，小窗内直接输入。
 - `src/settings.ts` 调整周起始日，保存时保留设置对象里的其他字段。`src/live.ts` 合并并发读取，监听数据、语言、可见性变化，每分钟只比较本地日期。数据事件只读。
+- `src/sync.ts` 负责 NextTodo 同步：读取 `nt.data()` 里插件自己的文件夹和事项，合并记录后一次 `nt.apply` 提交创建/更新/删除。存储键：`sync:<habitId>:<date>` = `{task,done,prev?}`、`syncgone:<habitId>:<date>`、`syncFolder`。不读写其他文件夹，不依赖 `read`/`write`。
 - `src/model.ts` 维护计划、按日达标、统计和存储。周视图按本地日期计算，跨夏令时按日历日取差。小窗和面板通常只拉取最近一周的数值，滚动间隔或旧版自动起始日需要更早记录。
 
 ## 兼容性
 
-保留 1.5.0 的 `habit:<id>`、`log:<id>:YYYY-MM-DD`、`skip:<id>:YYYY-MM-DD` 和 `settings.weekStart`。旧 ID 不变，新习惯使用 nt.id()。只有用户确认删除时才写入 `deleted:<id>` 标记。每批最多清理 20 条，剩余记录在后续打开主页时继续处理，避免同步顺序不同造成误删。
+保留 1.5.0 的 `habit:<id>`、`log:<id>:YYYY-MM-DD`、`skip:<id>:YYYY-MM-DD` 和 `settings.weekStart`，新增可选的 `habit.pinned` 与 `defer:<id>`；旧数据没有这两个字段时行为不变。旧 ID 不变，新习惯使用 nt.id()。只有用户确认删除时才写入 `deleted:<id>` 标记。每批最多清理 20 条，剩余记录在后续打开主页时继续处理，避免同步顺序不同造成误删。
 
 数值记录仍按习惯和日期各保存一个累计值。提交时重读该值，同一窗口防止重复提交。多台设备离线同时改同一条记录仍遵循宿主对同一键的同步规则，不能保证自动合并。文件安装与 GitHub 安装使用不同插件 ID，测试时要区分数据来源。

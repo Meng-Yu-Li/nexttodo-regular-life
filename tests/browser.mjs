@@ -11,7 +11,9 @@ const native = hostSource && ts.transpileModule(
     .replace(/^import .*;$/gm, "") + '\ncustomElements.define("nt-select", NtSelect);',
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }
 ).outputText;
-const browser = await chromium.launch({channel: process.env.BROWSER_CHANNEL || "msedge", headless: true});
+const browser = await chromium.launch(process.env.BROWSER_PATH
+  ? { executablePath: process.env.BROWSER_PATH, headless: true }
+  : { channel: process.env.BROWSER_CHANNEL || "msedge", headless: true });
 const errors = [];
 const day = "2026-12-29";
 const base = { name: "晨间散步", id: "walk", start: "2026-12-01", createdAt: 1, automatic: false,
@@ -21,7 +23,7 @@ const entries = {
   "habit:water": { ...base, id: "water", name: "喝水", group: "健康", color: "blue", numeric: true, goal: {target:20,unit:"杯"} },
   "habit:book": { ...base, id: "book", name: "阅读", group:"学习", color: "purple",
     rules:[{from:"2026-12-01",plan:{type:"free"}}] },
-  "log:water:2026-12-29": 10, "log:walk:2026-12-28":1, settings:{weekStart:0,other:42}
+  "log:water:2026-12-29": 10, "log:walk:2026-12-28":1, settings:{weekStart:0,other:42,syncEnabled:true,deferEnabled:true}
 };
 const testStyles = `
   :root { --nt-text:#192434; --nt-text-variant:#525e70; --nt-surface-low:#edf1f6;
@@ -41,38 +43,70 @@ const parts = `.label,.note{padding:8px;color:var(--nt-text-variant)} .seg {min-
   .seg button,.chip,.switch {min-height:36px;border:0;border-radius:12px;padding:0 10px}
   .switch {width:48px} .on{color:white;background:var(--nt-primary)}`;
 
-async function frame(place, initial = entries, args) {
+async function frame(place, initial = entries, args, hostInit = { folders: [], tasks: [] }) {
   const page = await browser.newPage({ viewport: {width:390,height:860}, timezoneId:"America/New_York" });
   page.setDefaultTimeout(4000);
   page.on("pageerror", e => { console.error(place, e); errors.push(e.message); });
   await page.clock.setFixedTime(new Date(day + "T18:00:00Z"));
-  await page.evaluate(({place,initial,args}) => {
+  await page.evaluate(({place,initial,args,hostInit}) => {
     const listeners = {};
     const db = window.db = structuredClone(initial);
+    const host = window.host = structuredClone(hostInit);
     window.actions = [];
+    let idSeq = 0;
+    window.nextId = () => "new-id-" + (++idSeq);
     window.emit = name => Promise.all((listeners[name] || []).map(f => f(nt.context)));
+    window.today = "2026-12-29";
     window.nt = {
-      context:{place, language:"zh", args}, id:()=>"new-id",
+      context:{
+        place: place === "postpone" ? "dialog" : place,
+        id: place === "postpone" ? "postpone" : place === "dialog" ? "amount" : undefined,
+        plugin: "file/regular-life", language:"zh", args
+      },
+      id: window.nextId,
       on(name,f){ (listeners[name] ??= []).push(f); },
       storage:{
         keys:async()=>Object.keys(db), get:async k=>structuredClone(db[k]),
         set:async(k,v)=>{ window.actions.push(["set",k]); db[k]=structuredClone(v); void window.emit("data"); },
         remove:async k=>{ delete db[k]; void window.emit("data"); }
       },
+      data: async()=>structuredClone({
+        folders: host.folders, tasks: host.tasks.map(t=>({...t, status: t.dropped ? "dropped" : t.done_at != null ? "done" : "ready"}))
+      }),
+      apply: async(ops)=>{
+        window.actions.push(["apply", structuredClone(ops)]);
+        for (const op of ops) {
+          if (op.op === "folder.create") host.folders.push({id:op.id, name:op.name, parent_id:null, access:op.access, show:op.show,
+            plugin:{id:nt.context.plugin, access:op.access}});
+          else if (op.op === "task.create") host.tasks.push({id:op.id, title:op.title, description:op.description ?? "",
+            folder_id:op.folder_id ?? null, due:op.due ?? null, done_at: op.done ? Date.now() : null, dropped:false});
+          else if (op.op === "task.update") {
+            const t = host.tasks.find(t=>t.id===op.id);
+            if (t) {
+              if (op.title !== undefined) t.title = op.title;
+              if (op.due !== undefined) t.due = op.due;
+              if (op.done !== undefined) t.done_at = op.done ? Date.now() : null;
+            }
+          } else if (op.op === "task.delete") {
+            host.tasks = host.tasks.filter(t=>t.id!==op.id);
+          }
+        }
+      },
       ui:{
         onBack:f=>{ window.back=f; return ()=>{ window.back=null; }; },
         go:async(...x)=>window.actions.push(x), toast:async msg=>window.actions.push(["toast",msg]),
-        close:async()=>window.actions.push(["close"]), dialog:async(...x)=>{window.actions.push(x);return null;},
+        close:async(result)=>{ window.actions.push(result === undefined ? ["close"] : ["close", structuredClone(result)]); },
+        dialog:async(...x)=>{window.actions.push(x);return null;},
         confirm:async()=>true, pickLook:async()=>({color:"green",icon:"book"}),
         pickDate:async()=>"2026-12-20", showKeyboard:async()=>{}
       },
     };
-  }, {place,initial,args});
-  const file = place==="page" ? "index" : place==="settings" ? "settings" : "panel";
+  }, {place,initial,args,hostInit});
+  const file = place==="page" ? "index" : place==="settings" ? "settings" : place==="background" ? "background" : "panel";
   const html=fs.readFileSync("dist/plugin/"+file+".html","utf8");
   const host = native ? `<script data-nt='${JSON.stringify({look:{parts}})}'></script><script>${native}</script>` : "";
   await page.setContent(html.replace("<head>", () => "<head><style>"+testStyles+"</style>"+host));
-  await page.waitForFunction(()=>document.querySelector("#app > *, #panel > *"));
+  if (place !== "background") await page.waitForFunction(()=>document.querySelector("#app > *, #panel > *"));
   return page;
 }
 
@@ -137,16 +171,16 @@ try {
   await checkLayout(main,"form");
   await main.click(".save-btn");
   await main.waitForSelector(".matrix");
-  const created=await main.evaluate(()=>db["habit:new-id"]);
+  const created=await main.evaluate(()=>db[Object.keys(db).find(k=>k.startsWith("habit:new-id"))]);
   assert.equal(created.icon,"book");
   assert.equal(created.rules[0].plan.type,"interval");
   await main.locator(".name-btn").last().click();
   await main.fill(".name-input","未保存的草稿");
-  await main.evaluate(async()=>{ db["habit:new-id"].name="来自其他设备"; await emit("data"); });
+  await main.evaluate(async()=>{ db[Object.keys(db).find(k=>k.startsWith("habit:new-id"))].name="来自其他设备"; await emit("data"); });
   await main.waitForTimeout(50);
   await main.click(".save-btn");
   await main.waitForSelector(".form-error:not(:empty)");
-  assert.equal(await main.evaluate(()=>db["habit:new-id"].name),"来自其他设备");
+  assert.equal(await main.evaluate(()=>db[Object.keys(db).find(k=>k.startsWith("habit:new-id"))].name),"来自其他设备");
   await main.evaluate(()=>window.back());
   await main.waitForSelector(".matrix");
   await main.clock.setFixedTime(new Date("2026-12-30T15:00:00Z"));
@@ -189,10 +223,215 @@ try {
   assert.equal(await panel.evaluate(()=>db["skip:book:2026-12-29"]),1);
   console.log("PASS shortcut, live numeric editor, fill, continue, dialog, panel");
 
+  // Sync: background mirrors today's pending habits into the plugin's own NextTodo folder.
+  const bg=await frame("background");
+  await bg.waitForFunction(()=>window.host.tasks.length===3);
+  const host0=await bg.evaluate(()=>({folders:host.folders,tasks:host.tasks,
+    syncKeys:Object.keys(db).filter(k=>k.startsWith("sync"))}));
+  assert.equal(host0.folders.length,1);
+  assert.equal(host0.folders[0].name,"规律生活");
+  assert.deepEqual(host0.folders[0].show,["tree","next"]);
+  assert.equal(host0.folders[0].plugin.access,"edit");
+  assert.deepEqual(host0.tasks.map(t=>t.title).sort(),["晨间散步","喝水","阅读"].sort());
+  assert.ok(host0.tasks.every(t=>t.due.date===day&&t.done_at===null&&t.folder_id===host0.folders[0].id));
+  assert.ok(host0.syncKeys.includes("syncFolder"));
+  // completing the task in NextTodo checks the habit in; numeric fills to goal and un-checking restores the old value
+  await bg.evaluate(()=>{ host.tasks.find(t=>t.title==="晨间散步").done_at=Date.now(); window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.db["log:walk:2026-12-29"]===1);
+  await bg.evaluate(()=>{ host.tasks.find(t=>t.title==="喝水").done_at=Date.now(); window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.db["log:water:2026-12-29"]===20);
+  await bg.evaluate(()=>{ host.tasks.find(t=>t.title==="喝水").done_at=null; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.db["log:water:2026-12-29"]===10);
+  await bg.evaluate(()=>{ host.tasks.find(t=>t.title==="晨间散步").done_at=null; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.db["log:walk:2026-12-29"]===undefined);
+  // checking in inside the plugin ticks the host task; skipping removes it from the host today
+  await bg.evaluate(()=>{ db["log:book:2026-12-29"]=1; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.find(t=>t.title==="阅读").done_at!==null);
+  // undoing that check-in in the plugin unticks the host task instead of checking it back in
+  await bg.evaluate(()=>{ delete db["log:book:2026-12-29"]; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.find(t=>t.title==="阅读").done_at===null);
+  assert.equal(await bg.evaluate(()=>db["log:book:2026-12-29"]),undefined);
+  await bg.evaluate(()=>{ db["log:book:2026-12-29"]=1; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.find(t=>t.title==="阅读").done_at!==null);
+  await bg.evaluate(()=>{ db["skip:water:2026-12-29"]=1; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>!window.host.tasks.some(t=>t.title==="喝水"));
+  await bg.evaluate(()=>{ delete db["skip:water:2026-12-29"]; window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.some(t=>t.title==="喝水"&&t.done_at===null));
+  // deleting a task in NextTodo is respected for the rest of the day
+  await bg.evaluate(()=>{ host.tasks=host.tasks.filter(t=>t.title!=="喝水"); window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>Object.keys(db).some(k=>k.startsWith("syncgone:water:")));
+  await bg.evaluate(()=>window.dispatchEvent(new Event("pageshow")));
+  await bg.waitForTimeout(120);
+  assert.equal(await bg.evaluate(()=>window.host.tasks.some(t=>t.title==="喝水")),false);
+  // a new day rolls the folder forward: yesterday's undone mirror disappears, today's come back
+  await bg.clock.setFixedTime(new Date("2026-12-30T15:00:00Z"));
+  await bg.evaluate(()=>window.dispatchEvent(new Event("pageshow")));
+  await bg.waitForFunction(()=>window.host.tasks.some(t=>t.title==="晨间散步"&&t.due.date==="2026-12-30"));
+  const host1=await bg.evaluate(()=>host.tasks);
+  assert.equal(host1.some(t=>t.title==="晨间散步"&&t.due.date===day),false);
+  assert.ok(host1.some(t=>t.title==="阅读"&&t.due.date===day&&t.done_at!==null));
+  assert.ok(host1.filter(t=>t.due.date==="2026-12-30").length===3);
+  // turning syncing off removes the mirrored tasks and bookkeeping; turning it on brings today's tasks back
+  await bg.evaluate(async()=>{ db.settings={weekStart:0,other:42,syncEnabled:false}; await emit("data"); window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.length===0);
+  assert.equal(await bg.evaluate(()=>Object.keys(db).filter(k=>k.startsWith("sync:")||k.startsWith("syncgone:")).length),0);
+  assert.equal(await bg.evaluate(()=>typeof db.syncFolder), "string");
+  await bg.evaluate(async()=>{ db.settings={weekStart:0,other:42,syncEnabled:true}; await emit("data"); window.dispatchEvent(new Event("pageshow")); });
+  await bg.waitForFunction(()=>window.host.tasks.length===3);
+  assert.equal(await bg.evaluate(()=>window.host.folders.length),1);
+  console.log("PASS host sync: folder, two-way done/undo, numeric fill/restore, skip, delete tombstone, day rollover, disable/enable");
+
+  // A deferral moves the synced task to the target day and keeps it out of today's tasks.
+  const bgDefer=await frame("background", { ...entries, "defer:walk":{from:day,to:"2026-12-31"} });
+  await bgDefer.waitForFunction(()=>window.host.tasks.length===3);
+  const deferTasks=await bgDefer.evaluate(()=>host.tasks.map(t=>({title:t.title,due:t.due.date})));
+  assert.deepEqual(deferTasks.find(t=>t.title==="晨间散步"), {title:"晨间散步",due:"2026-12-31"});
+  assert.equal(deferTasks.filter(t=>t.due===day).length,2);
+  await bgDefer.close();
+  console.log("PASS host sync follows a deferral to its target day");
+
+  // Postpone dialog: quick chip and validation write the deferral key and close with a result.
+  const postpone=await frame("postpone", entries, {id:"water",date:day});
+  await postpone.waitForSelector(".postpone-confirm");
+  assert.equal(await postpone.locator(".amount-title").textContent(),"喝水");
+  await checkLayout(postpone,"postpone");
+  await postpone.fill(".amount-input","0");
+  await postpone.click(".postpone-confirm");
+  await postpone.waitForSelector(".error:not(:empty)");
+  assert.equal(await postpone.evaluate(()=>db["defer:water"]),undefined);
+  await postpone.locator(".postpone-chip").nth(2).click();
+  assert.equal(await postpone.inputValue(".amount-input"),"3");
+  await postpone.click(".postpone-confirm");
+  await postpone.waitForFunction(()=>window.db["defer:water"]!==undefined);
+  assert.deepEqual(await postpone.evaluate(()=>db["defer:water"]),{from:day,to:"2027-01-01"});
+  assert.deepEqual(await postpone.evaluate(()=>actions.at(-1)),["close",{postponed:true,days:3}]);
+  await postpone.close();
+  console.log("PASS postpone dialog: validation, quick chip, close result");
+
+  // Main page shows a deferred habit as postponed and offers postpone on pending rows.
+  const deferredPage=await frame("page", { ...entries, "defer:walk":{from:day,to:"2026-12-30"} });
+  await deferredPage.waitForSelector(".habit");
+  const walkRow=deferredPage.locator(".habit").first();
+  assert.ok((await walkRow.textContent()).includes("已延期至 12-30"));
+  assert.equal(await walkRow.locator(".avatar").isDisabled(),true);
+  assert.equal(await walkRow.locator(".postpone-btn").count(),0);
+  assert.equal(await walkRow.locator(".skip-btn").count(),0);
+  assert.equal(await walkRow.locator(".pin-btn").count(),1);
+  assert.equal(await walkRow.locator(".today .dot-mark svg.dot-arrow-svg path").count(),1);
+  assert.equal(await walkRow.locator(".today .dot").isDisabled(),true);
+  assert.equal(await walkRow.locator(".goal.defer-cancel").textContent(),"已延期");
+  await walkRow.locator(".goal.defer-cancel").click();
+  await deferredPage.waitForFunction(()=>db["defer:walk"]===undefined);
+  await walkRow.locator(".postpone-btn").waitFor();
+  await deferredPage.locator(".habit").nth(1).locator(".postpone-btn").click();
+  const openDialog=await deferredPage.evaluate(()=>actions.at(-1));
+  assert.equal(openDialog[0],"postpone");
+  assert.deepEqual(openDialog[1].args,{id:"water",date:day});
+  await checkLayout(deferredPage,"deferred row");
+  await deferredPage.close();
+
+  // Checking in on the page syncs the host task right away.
+  const pageSync=await frame("page");
+  await pageSync.waitForSelector(".habit");
+  await pageSync.locator(".habit").first().locator(".avatar").click();
+  await pageSync.waitForSelector(".avatar.done");
+  await pageSync.waitForFunction(()=>window.host.tasks.length===3);
+  const syncedWalk=await pageSync.evaluate(()=>host.tasks.find(t=>t.title==="晨间散步"));
+  assert.ok(syncedWalk.done_at!==null);
+  assert.equal(await pageSync.evaluate(()=>host.folders.length),1);
+  await pageSync.close();
+  console.log("PASS page check-in syncs the host task immediately");
+
+  // A multi-day deferral shows the drawn arrow on every postponed day, even for interval rest days,
+  // and cancelling it mid-window brings the habit back as pending today.
+  const intervalEntries = {
+    "habit:stretch": {...base,id:"stretch",name:"拉伸",rules:[{from:"2026-12-01",plan:{type:"interval",every:3,rolling:true}}]},
+    "log:stretch:2026-12-26":1,
+    "defer:stretch":{from:"2026-12-28",to:"2026-12-31"},
+    settings:{weekStart:0,syncEnabled:false,deferEnabled:true}
+  };
+  const restDefer=await frame("page", intervalEntries);
+  await restDefer.waitForSelector(".habit");
+  const stretchRow=restDefer.locator(".habit").first();
+  assert.equal(await stretchRow.locator(".today .dot-mark svg.dot-arrow-svg path").count(),1);
+  assert.equal(await stretchRow.locator(".today .dot").evaluate(el=>el.classList.contains("skip")),false);
+  await stretchRow.locator(".goal.defer-cancel").click();
+  await restDefer.waitForFunction(()=>db["defer:stretch"]?.to===window.today);
+  assert.equal(await restDefer.evaluate(()=>db["defer:stretch"].from),"2026-12-28");
+  await stretchRow.locator(".postpone-btn").waitFor();
+  assert.equal(await stretchRow.locator(".today .dot-mark svg.dot-arrow-svg").count(),0);
+  await restDefer.close();
+  console.log("PASS multi-day deferral arrows and cancel mid-window restores today");
+
+  // Turning the postpone feature off hides the postpone actions on the page and in the panel, keeping skip and pin.
+  const noDefer=await frame("page",{ ...entries, settings:{weekStart:0,deferEnabled:false} });
+  await noDefer.waitForSelector(".habit");
+  assert.equal(await noDefer.locator(".postpone-btn").count(),0);
+  assert.equal(await noDefer.locator(".skip-btn").count(),3);
+  assert.equal(await noDefer.locator(".pin-btn").count(),3);
+  await checkLayout(noDefer,"no postpone");
+  await noDefer.close();
+  const noDeferPanel=await frame("panel",{ ...entries, settings:{weekStart:0,deferEnabled:false} });
+  await noDeferPanel.waitForSelector(".p-row");
+  assert.equal(await noDeferPanel.locator(".p-postpone").count(),0);
+  assert.equal(await noDeferPanel.locator(".p-skip").count(),3);
+  await noDeferPanel.close();
+  console.log("PASS postpone feature switch hides page and panel entry");
+
+  // Pin toggles above unpinned habits; drag moves a row within its group without rewriting others.
+  const orderedEntries=Object.fromEntries([["a","甲"],["b","乙"],["c","丙"]].map(([id,name],i)=>["habit:"+id,
+    {...base,id,name,order:i,createdAt:i+1}]));
+  const sortPage=await frame("page", orderedEntries);
+  await sortPage.waitForSelector(".drag-hint");
+  assert.equal(await sortPage.locator(".habit").count(),3);
+  await sortPage.locator('.habit[data-habit-id="c"] .pin-btn').click();
+  await sortPage.waitForFunction(()=>db["habit:c"].pinned===true);
+  await sortPage.waitForFunction(()=>document.querySelector(".habit").dataset.habitId==="c");
+  assert.equal(await sortPage.locator('.habit[data-habit-id="c"] .pin-btn').getAttribute("aria-pressed"),"true");
+  await sortPage.locator('.habit[data-habit-id="c"] .pin-btn').click();
+  await sortPage.waitForFunction(()=>db["habit:c"].pinned===undefined);
+  await sortPage.waitForFunction(()=>document.querySelector(".habit").dataset.habitId==="a");
+  // drag 甲 below 丙 with the mouse
+  const fromBox=await sortPage.locator('.habit[data-habit-id="a"] .last-note').boundingBox();
+  const toBox=await sortPage.locator('.habit[data-habit-id="c"]').boundingBox();
+  await sortPage.mouse.move(fromBox.x+6,fromBox.y+4);
+  await sortPage.mouse.down();
+  await sortPage.mouse.move(toBox.x+toBox.width/2,toBox.y+toBox.height-10,{steps:6});
+  await sortPage.waitForFunction(()=>document.querySelector(".habit.is-dragging")?.dataset.habitId==="a");
+  await sortPage.mouse.up();
+  await sortPage.waitForFunction(()=>Object.keys(db).filter(k=>k.startsWith("habit:")).map(k=>db[k]).find(h=>h.id==="a").order>db["habit:c"].order);
+  await sortPage.waitForFunction(()=>[...document.querySelectorAll(".habit")].map(r=>r.dataset.habitId).join()==="b,c,a");
+  const orders=await sortPage.evaluate(()=>Object.fromEntries(Object.keys(db).filter(k=>k.startsWith("habit:")).map(k=>[db[k].id,db[k].order])));
+  assert.equal(orders.a>orders.c,true);
+  assert.equal(orders.b,1);
+  assert.equal(orders.c,2);
+  await checkLayout(sortPage,"pinned and reordered");
+  await sortPage.close();
+  console.log("PASS pin/unpin and drag reorder");
+
   const settings=await frame("settings");
   await select(settings,"nt-segmented","1");
-  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42});
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:true});
+  assert.equal(await settings.getAttribute(".sync-toggle","aria-checked"),"true");
+  assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"true");
+  await settings.click(".defer-toggle");
+  await settings.waitForFunction(()=>db.settings.deferEnabled===false);
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:true,deferEnabled:false});
+  assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"false");
+  await settings.click(".sync-toggle");
+  await settings.waitForFunction(()=>db.settings.syncEnabled===false);
+  assert.deepEqual(await settings.evaluate(()=>db.settings),{weekStart:1,other:42,syncEnabled:false,deferEnabled:false});
+  assert.equal(await settings.getAttribute(".sync-toggle","aria-checked"),"false");
+  await settings.click(".sync-toggle");
+  await settings.waitForFunction(()=>db.settings.syncEnabled===true);
+  await settings.click(".defer-toggle");
+  await settings.waitForFunction(()=>db.settings.deferEnabled===true);
+  assert.equal(await settings.getAttribute(".defer-toggle","aria-checked"),"true");
   await checkLayout(settings,"settings");
+  const freshSettings=await frame("settings",{ settings:{weekStart:0} });
+  assert.equal(await freshSettings.getAttribute(".sync-toggle","aria-checked"),"false");
+  assert.equal(await freshSettings.getAttribute(".defer-toggle","aria-checked"),"false");
+  await freshSettings.close();
   const long = "Long habit title ".repeat(10);
   const many=await frame("page",Object.fromEntries(Array.from({length:80},(_,i)=>["habit:"+i,
     {...base,id:String(i),name:i===0?long:base.name+i,group:i%2?"组一":"组二"}])));

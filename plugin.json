@@ -11,7 +11,7 @@
     "name": "Meng-Yu-Li",
     "url": "https://github.com/Meng-Yu-Li"
   },
-  "version": "1.6.1",
+  "version": "1.7.1",
   "api": "1.10",
   "categories": [
     "habit",
@@ -34,24 +34,35 @@
     }
   ],
   "settings": "settings.html",
+  "background": "background.html",
   "shortcuts": [
     {
       "id": "checkin",
-      "title": { "zh": "快速打卡", "en": "Quick check-in" },
+      "title": {
+        "zh": "快速打卡",
+        "en": "Quick check-in"
+      },
       "icon": "icon.svg",
       "file": "panel.html"
     }
   ],
   "dialogs": [
-    { "id": "amount", "file": "panel.html" }
+    {
+      "id": "amount",
+      "file": "panel.html"
+    },
+    {
+      "id": "postpone",
+      "file": "panel.html"
+    }
   ],
   "panels": [
     {
       "id": "today",
       "at": "next",
       "description": {
-        "zh": "查看今天还没完成的习惯，直接打卡、记录数值或放弃。",
-        "en": "Check in, add an amount or skip a habit still pending today."
+        "zh": "查看今天还没完成的习惯，直接打卡、记录数值、延期或放弃。",
+        "en": "Check in, add an amount, postpone or skip a habit still pending today."
       },
       "file": "panel.html"
     }

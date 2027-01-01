@@ -1,4 +1,4 @@
-import { loadStore, todayStr, type Store } from "./model";
+import { loadStore, todayStr, type Habit, type Store } from "./model";
 import { action } from "./dom";
 import { dict } from "./i18n";
 
@@ -58,6 +58,10 @@ export function watchStore(root: HTMLElement, draw: (store: Store, day: string) 
   return refresh;
 }
 
-export async function openAmount(id: string, date: string): Promise<void> {
-  await nt.ui.dialog("amount", { title: dict(nt.context.language).valueTitle, args: { id, date } });
+export async function openAmount(id: string, date: string): Promise<unknown> {
+  return nt.ui.dialog("amount", { title: dict(nt.context.language).valueTitle, args: { id, date } });
+}
+
+export async function openPostpone(h: Habit, date: string): Promise<unknown> {
+  return nt.ui.dialog("postpone", { title: dict(nt.context.language).postponeTitle(h.name), args: { id: h.id, date } });
 }

@@ -24,6 +24,8 @@ nt-button { min-height: 44px; }
 .open { width: 100%; margin-block: 6px; }
 .amount { display: grid; gap: 12px; padding: 16px; }
 .amount-input { min-height: 48px; width: 100%; min-width: 0; font-size: 1.1em; }
+.postpone-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.postpone-chip { min-height: 40px; }
 .error { color: var(--nt-error); }
 .error:empty { display: none; }
 .actions { justify-content: flex-end; flex-wrap: wrap; }

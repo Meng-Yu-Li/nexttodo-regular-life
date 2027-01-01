@@ -1,26 +1,29 @@
 import "./panel.css";
 import {
-  fmtNum, isSkipped, logOf, metOn, pendingToday, recordAmount, ruleAt, saveLog,
+  addDays, deferHabit, fmtNum, isSkipped, logOf, metOn, pendingToday, recordAmount, ruleAt, saveLog,
   saveSkip, statsStart, todayStr, type Habit, type Store,
 } from "./model";
 import { dict, fullDateLabel } from "./i18n";
 import { action, component, el, habitGlyph, tint } from "./dom";
-import { openAmount, showError, watchStore } from "./live";
+import { openAmount, openPostpone, showError, watchStore } from "./live";
+import { requestSync } from "./sync";
 
 const root = document.getElementById("panel")!;
 const shortcut = nt.context.place === "shortcut";
 const dialog = nt.context.place === "dialog";
+const postponeDialog = dialog && nt.context.id === "postpone";
 const args = nt.context.args as { id: string; date: string } | undefined;
 const pending = new Set<string>();
-let editing = dialog ? args : undefined;
+let editing = dialog && !postponeDialog ? args : undefined;
 let offBack: (() => void) | undefined;
 let t = dict(nt.context.language);
 let day = todayStr();
 let data: Store;
 let editor: ReturnType<typeof amountEditor> | undefined;
+let postponeUI: ReturnType<typeof postponeEditor> | undefined;
 
-async function dismiss() {
-  if (dialog) return nt.ui.close();
+async function dismiss(result?: unknown) {
+  if (dialog) return nt.ui.close(result as never);
   offBack?.();
   offBack = undefined;
   editing = undefined;
@@ -61,8 +64,13 @@ function amountEditor(h: Habit, date: string) {
     for (const btn of footer.children) btn.setAttribute("disabled", "");
     try {
       await recordAmount(h, date, op === "add" ? value : op, t.changed);
+      if (dialog) {
+        await dismiss({ saved: true });
+        return;
+      }
       if (shortcut) await refresh();
       await dismiss();
+      void requestSync();
     } catch (e) {
       error.textContent = e instanceof Error ? e.message : String(e);
       busy = false;
@@ -104,6 +112,111 @@ function amountEditor(h: Habit, date: string) {
   return { update };
 }
 
+function postponeEditor(h: Habit, date: string) {
+  const card = component("nt-card");
+  const form = el("div", "amount postpone");
+  const title = el("strong", "amount-title", h.name);
+  const note = el("span", "muted");
+  const chips = el("div", "postpone-chips");
+  const input = el("input", "amount-input");
+  input.type = "number";
+  input.min = "1";
+  input.max = "365";
+  input.step = "1";
+  input.inputMode = "numeric";
+  const error = el("div", "error");
+  error.setAttribute("role", "alert");
+  const footer = el("div", "actions");
+  const cancel = action(t.cancel, "text", "cancel");
+  const confirm = action(t.postponeConfirm, undefined, "postpone-confirm");
+  footer.append(cancel, confirm);
+  form.append(title, note, chips, input, error, footer);
+  card.append(form);
+  let busy = false;
+
+  const syncChips = () => {
+    const n = Number(input.value);
+    for (const chip of chips.children) chip.toggleAttribute("selected", Number(chip.getAttribute("data-days")) === n);
+  };
+  for (const n of [1, 2, 3, 7]) {
+    const chip = component("nt-chip", "postpone-chip", t.postponeChip(n));
+    chip.setAttribute("data-days", String(n));
+    chip.setAttribute("aria-label", t.postponeChip(n));
+    chip.onclick = () => {
+      input.value = String(n);
+      error.textContent = "";
+      syncChips();
+    };
+    chips.append(chip);
+  }
+  input.addEventListener("input", syncChips);
+
+  async function submit() {
+    if (busy) return;
+    const raw = input.value.trim();
+    if (!/^\d+$/.test(raw)) {
+      error.textContent = t.postponeInvalid;
+      return;
+    }
+    const days = Number(raw);
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      error.textContent = t.postponeInvalid;
+      return;
+    }
+    if (date !== todayStr() || !pendingToday(h, data, date)) {
+      error.textContent = t.changed;
+      return;
+    }
+    busy = true;
+    confirm.setAttribute("disabled", "");
+    try {
+      await deferHabit(h.id, date, addDays(date, days));
+      await dismiss({ postponed: true, days });
+    } catch (e) {
+      error.textContent = e instanceof Error ? e.message : String(e);
+      busy = false;
+      confirm.removeAttribute("disabled");
+    }
+  }
+  cancel.onclick = () => void dismiss();
+  confirm.onclick = () => void submit();
+  input.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  function update(current: Habit) {
+    title.textContent = current.name;
+    note.textContent = t.postponeNote;
+    input.setAttribute("aria-label", t.postponeDaysLabel);
+    input.placeholder = t.postponeDaysLabel;
+    cancel.textContent = t.cancel;
+    confirm.textContent = t.postponeConfirm;
+  }
+  update(h);
+  root.replaceChildren(card);
+  input.focus();
+  void nt.ui.showKeyboard().catch(() => undefined);
+  return { update };
+}
+
+function drawPostpone() {
+  const h = data.habits.find(item => item.id === args?.id);
+  const date = args?.date;
+  if (!h || !date || date !== day || !pendingToday(h, data, date)) {
+    const cancel = action(t.cancel, "text");
+    cancel.onclick = () => void dismiss();
+    root.replaceChildren(el("p", "muted", t.changed), cancel);
+    postponeUI = undefined;
+    return;
+  }
+  if (postponeUI) postponeUI.update(h);
+  else postponeUI = postponeEditor(h, date);
+}
+
 function drawEditor() {
   const h = data.habits.find(item => item.id === editing?.id);
   const date = editing!.date;
@@ -131,12 +244,29 @@ async function handle(h: Habit, op: "check" | "skip") {
       offBack = nt.ui.onBack(() => { offBack = undefined; void dismiss(); }, { title: t.valueTitle });
       drawEditor();
       return;
-    } else await openAmount(h.id, date);
+    } else {
+      const saved = await openAmount(h.id, date);
+      await refresh();
+      if (saved) void requestSync();
+      return;
+    }
     await refresh();
+    void requestSync();
   } catch (error) {
     showError(error);
   } finally {
     pending.delete(h.id);
+  }
+}
+
+async function postponeFromPanel(h: Habit): Promise<void> {
+  if (!data.settings.deferEnabled) return;
+  try {
+    const saved = await openPostpone(h, day);
+    await refresh();
+    if (saved) void requestSync();
+  } catch (error) {
+    showError(error);
   }
 }
 
@@ -159,6 +289,12 @@ function habitRow(h: Habit, more = false) {
   done.onclick = () => void handle(h, "check");
   row.append(avatar, info, done);
   if (!more) {
+    if (data.settings.deferEnabled) {
+      const postpone = action(t.postpone, "text", "p-postpone");
+      postpone.setAttribute("aria-label", t.postponeAria(h.name));
+      postpone.onclick = () => void postponeFromPanel(h);
+      row.append(postpone);
+    }
     const skip = action(t.panelSkip, "text", "p-skip");
     skip.setAttribute("aria-label", t.panelSkipAria(h.name));
     skip.onclick = () => void handle(h, "skip");
@@ -199,6 +335,7 @@ const refresh = watchStore(root, (store, today) => {
   data = store;
   t = dict(nt.context.language);
   day = today;
-  if (editing) drawEditor();
+  if (postponeDialog) drawPostpone();
+  else if (editing) drawEditor();
   else drawList();
 }, dialog ? args?.date : true);

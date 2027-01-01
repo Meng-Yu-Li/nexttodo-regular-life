@@ -37,6 +37,8 @@ export interface Habit {
   start: string | null;
   createdAt: number;
   order: number;
+  /** Sorted above unpinned habits; never changes `order`. */
+  pinned?: boolean;
   /** Optional built-in glyph (imported habits may carry one). */
   icon?: string;
 }
@@ -44,6 +46,16 @@ export interface Habit {
 export interface Settings {
   /** 0 = Sunday, 1 = Monday. */
   weekStart: 0 | 1;
+  /** Mirror today's habits into the plugin's own NextTodo folder. */
+  syncEnabled: boolean;
+  /** Offer the postpone action on pending habits. Existing deferrals stay valid when off. */
+  deferEnabled: boolean;
+}
+
+/** A pending occurrence moved to a later day: snoozed on [from, to), due on `to`. */
+export interface Deferral {
+  from: string;
+  to: string;
 }
 
 export interface Store {
@@ -51,17 +63,21 @@ export interface Store {
   logs: Map<string, number>;
   /** `${habitId}|${date}` for occurrences given up ("放弃本次"). */
   skips: Set<string>;
+  /** Active or expired deferrals, one per habit, keyed by habit id. */
+  deferrals: Map<string, Deferral>;
   settings: Settings;
 }
 
 export const HABIT_PREFIX = "habit:";
 export const LOG_PREFIX = "log:";
 export const SKIP_PREFIX = "skip:";
+export const DEFER_PREFIX = "defer:";
 export const SETTINGS_KEY = "settings";
 
 export const habitKey = (id: string) => HABIT_PREFIX + id;
 export const logKey = (id: string, date: string) => `${LOG_PREFIX}${id}:${date}`;
 export const skipKey = (id: string, date: string) => `${SKIP_PREFIX}${id}:${date}`;
+export const deferKey = (id: string) => DEFER_PREFIX + id;
 export const logMapKey = (id: string, date: string) => `${id}|${date}`;
 
 /* ---------- dates ---------- */
@@ -152,8 +168,14 @@ function normalizeHabit(raw: Habit): Habit {
     start: typeof raw.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.start) ? raw.start : null,
     createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
     order: Number.isFinite(raw.order) ? raw.order : 0,
+    ...(raw.pinned === true ? { pinned: true } : {}),
     ...(typeof raw.icon === "string" && raw.icon ? { icon: raw.icon } : {}),
   };
+}
+
+/** Pinned habits first, each part by manual order, then creation time. */
+export function compareHabits(a: Habit, b: Habit): number {
+  return (Number(b.pinned === true) - Number(a.pinned === true)) || (a.order - b.order) || (a.createdAt - b.createdAt);
 }
 
 /** Small windows only need this week, except when a plan depends on older completions. */
@@ -163,7 +185,7 @@ export async function loadStore(todayOnly?: string): Promise<Store> {
   const rawHabits = await Promise.all(habitKeys.map((k) => nt.storage.get(k)));
   const habits: Habit[] = [];
   for (const r of rawHabits) if (isHabit(r)) habits.push(normalizeHabit(r as Habit));
-  habits.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+  habits.sort(compareHabits);
 
   const logs = new Map<string, number>();
   const needHistory = new Set(habits.filter((h) => {
@@ -202,13 +224,29 @@ export async function loadStore(todayOnly?: string): Promise<Store> {
     if (ids.has(id) && /^\d{4}-\d{2}-\d{2}$/.test(date)) skips.add(logMapKey(id, date));
   }
 
+  const deferrals = new Map<string, Deferral>();
+  const deferKeys = keys.filter((k) => k.startsWith(DEFER_PREFIX) && ids.has(k.slice(DEFER_PREFIX.length)));
+  const deferValues = await Promise.all(deferKeys.map((k) => nt.storage.get(k)));
+  deferKeys.forEach((key, idx) => {
+    const v = deferValues[idx];
+    if (!v || typeof v !== "object" || Array.isArray(v)) return;
+    const { from, to } = v as { from?: unknown; to?: unknown };
+    if (typeof from !== "string" || typeof to !== "string") return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to <= from) return;
+    deferrals.set(key.slice(DEFER_PREFIX.length), { from, to });
+  });
+
   const rawSettings = await nt.storage.get(SETTINGS_KEY);
   let weekStart: 0 | 1 = 0;
+  let syncEnabled = false;
+  let deferEnabled = false;
   if (rawSettings && typeof rawSettings === "object" && !Array.isArray(rawSettings)) {
-    const ws = (rawSettings as { weekStart?: unknown }).weekStart;
-    if (ws === 1) weekStart = 1;
+    const rs = rawSettings as { weekStart?: unknown; syncEnabled?: unknown; deferEnabled?: unknown };
+    if (rs.weekStart === 1) weekStart = 1;
+    if (rs.syncEnabled === true) syncEnabled = true;
+    if (rs.deferEnabled === true) deferEnabled = true;
   }
-  return { habits, logs, skips, settings: { weekStart } };
+  return { habits, logs, skips, deferrals, settings: { weekStart, syncEnabled, deferEnabled } };
 }
 
 export async function saveHabit(h: Habit): Promise<void> {
@@ -231,7 +269,7 @@ export async function cleanDeleted(): Promise<void> {
     const id = marker.slice(DELETED.length);
     if (!id || keys.includes(habitKey(id))) continue;
     for (const key of keys) {
-      if (!key.startsWith(logKey(id, "")) && !key.startsWith(skipKey(id, ""))) continue;
+      if (key !== deferKey(id) && !key.startsWith(logKey(id, "")) && !key.startsWith(skipKey(id, ""))) continue;
       if (budget-- <= 0) return;
       await nt.storage.remove(key);
     }
@@ -332,10 +370,26 @@ function countMetBetween(h: Habit, logs: Map<string, number>, from: string, to: 
   return n;
 }
 
+/** Whether `date` is inside the snoozed part of a deferral: not due, not missed. */
+export function isDeferredOn(h: Habit, store: Store, date: string): boolean {
+  const d = store.deferrals.get(h.id);
+  return !!d && date >= d.from && date < d.to;
+}
+
+/** Move a pending occurrence from `from` to the later day `to`. */
+export async function deferHabit(id: string, from: string, to: string): Promise<void> {
+  await nt.storage.set(deferKey(id), { from, to });
+}
+
 /** Whether a habit is scheduled on a date, ignoring a skipped occurrence. */
 export function isDueRaw(h: Habit, store: Store, date: string, ws: 0 | 1): boolean {
   const ss = statsStart(h, store.logs);
   if (date < ss) return false;
+  const d = store.deferrals.get(h.id);
+  if (d) {
+    if (date >= d.from && date < d.to) return false;
+    if (date === d.to) return ruleAt(h, date)?.plan.type !== "free";
+  }
   const r = ruleAt(h, date);
   if (!r) return false;
   const p = r.plan;
@@ -370,10 +424,17 @@ export function isDueOn(h: Habit, store: Store, date: string, ws: 0 | 1): boolea
   return isDueRaw(h, store, date, ws) && !isSkipped(store, h.id, date);
 }
 
-/** A skipped or overdue rolling occurrence must not hide today's next opportunity. */
-export function pendingToday(h: Habit, store: Store, date: string): boolean {
-  if (date < statsStart(h, store.logs) || isSkipped(store, h.id, date) || metOn(h, store.logs, date)) return false;
+/** Whether the habit can be checked in on a date: scheduled (or a deferral target), free, or not. */
+export function canCheckOn(h: Habit, store: Store, date: string): boolean {
+  if (date < statsStart(h, store.logs) || isSkipped(store, h.id, date)) return false;
+  if (isDeferredOn(h, store, date)) return false;
   return ruleAt(h, date)?.plan.type === "free" || isDueRaw(h, store, date, store.settings.weekStart);
+}
+
+/** A skipped, deferred or overdue rolling occurrence must not hide today's next opportunity. */
+export function pendingToday(h: Habit, store: Store, date: string): boolean {
+  if (metOn(h, store.logs, date)) return false;
+  return canCheckOn(h, store, date);
 }
 
 /** Read the latest synced value at submission, including changes while the number editor was open. */
@@ -406,7 +467,12 @@ export function totalDays(h: Habit, store: Store): number {
   return n;
 }
 
-function scheduledOn(h: Habit, date: string): boolean {
+function scheduledOn(h: Habit, store: Store, date: string): boolean {
+  const d = store.deferrals.get(h.id);
+  if (d) {
+    if (date >= d.from && date < d.to) return false;
+    if (date === d.to) return true;
+  }
   const r = ruleAt(h, date);
   if (!r) return false;
   const p = r.plan;
@@ -481,10 +547,14 @@ export function streak(h: Habit, store: Store, today: string, ws: 0 | 1): Streak
     // giving up an occurrence after the latest check-in is a failure: streak resets
     for (const d of skipped) if (d > latest) return { n: 0, unit: "day" };
     const dueAfter = addDays(latest, every);
-    if (today > dueAfter && !metOn(h, logs, today)) return { n: 0, unit: "day" };
+    const defer = store.deferrals.get(h.id);
+    const deferActive = !!defer && today >= defer.from && today <= defer.to;
+    if (today > dueAfter && !metOn(h, logs, today) && !deferActive) return { n: 0, unit: "day" };
     let n = 1;
     for (let i = met.length - 1; i > 0; i--) {
-      if (diffDays(met[i], met[i - 1]) > every) break;
+      let gap = diffDays(met[i], met[i - 1]);
+      if (defer && met[i - 1] <= defer.from && met[i] === defer.to && gap > every) gap = every;
+      if (gap > every) break;
       // a skipped occurrence between two check-ins also breaks the chain
       if (skipped.some((d) => d > met[i - 1] && d < met[i])) break;
       n++;
@@ -514,7 +584,7 @@ export function streak(h: Habit, store: Store, today: string, ws: 0 | 1): Streak
   let started = false;
   let n = 0;
   for (let i = 0; i < 4000 && d >= ss; i++) {
-    if (!scheduledOn(h, d)) {
+    if (!scheduledOn(h, store, d)) {
       d = addDays(d, -1);
       continue;
     }

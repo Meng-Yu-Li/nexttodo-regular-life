@@ -2,10 +2,14 @@ import "./style.css";
 import {
   addDays,
   cleanDeleted,
+  compareHabits,
   daySummary,
+  deferKey,
   clearLog,
   clearSkip,
   fmtNum,
+  habitKey,
+  isDeferredOn,
   isDueOn,
   isDueRaw,
   isSkipped,
@@ -36,8 +40,9 @@ import {
   type Store,
 } from "./model";
 import { dict, fullDateLabel, shortDateLabel, type Dict } from "./i18n";
-import { action, colorOf, component, el, habitGlyph, icon, lookIcon, tint } from "./dom";
-import { openAmount, showError, watchStore } from "./live";
+import { action, arrowRight, colorOf, component, el, habitGlyph, icon, lookIcon, tint } from "./dom";
+import { openAmount, openPostpone, showError, watchStore } from "./live";
+import { requestSync } from "./sync";
 
 const PALETTE = ["blue", "orange", "green", "purple", "pink"];
 
@@ -74,7 +79,7 @@ interface AppState {
 }
 
 const state: AppState = {
-  store: { habits: [], logs: new Map(), skips: new Set(), settings: { weekStart: 0 } },
+  store: { habits: [], logs: new Map(), skips: new Set(), deferrals: new Map(), settings: { weekStart: 0, syncEnabled: false, deferEnabled: false } },
   view: "list",
   form: null,
   group: null,
@@ -137,6 +142,7 @@ function goalText(h: Habit, today: string): string {
   const t = state.t;
   const store = state.store;
   const ws = store.settings.weekStart;
+  if (isDeferredOn(h, store, today)) return t.deferredPill;
   if (isSkipped(store, h.id, today)) return t.skipped;
   const raw = logOf(store.logs, h.id, today);
   const plan = ruleAt(h, today)?.plan;
@@ -273,18 +279,26 @@ function renderList(): HTMLElement {
   filters.append(weekNav);
   page.append(filters);
   const matrix = el("div", "matrix");
+  const visible: Habit[] = [];
   for (const h of store.habits) {
     if (state.group !== null && h.group !== state.group) continue;
+    visible.push(h);
     matrix.append(renderHabitRow(h, dates, today, ws));
   }
   page.append(matrix);
+  const pinnedCount = visible.filter((h) => h.pinned).length;
+  if (pinnedCount > 1 || visible.length - pinnedCount > 1) {
+    page.append(el("div", "drag-hint", t.dragHint));
+  }
   return page;
 }
 
 function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HTMLElement {
   const t = state.t;
   const store = state.store;
-  const row = el("article", "habit");
+  const row = el("article", "habit" + (h.pinned ? " pinned" : ""));
+  row.dataset.habitId = h.id;
+  row.dataset.pinned = h.pinned ? "1" : "0";
   row.style.setProperty("--habit", tint(h.color));
 
   const metToday = metOn(h, store.logs, today);
@@ -292,17 +306,20 @@ function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HT
   const todayDue = isDueOn(h, store, today, ws);
   const todayVal = logOf(store.logs, h.id, today);
   const skippedToday = isSkipped(store, h.id, today);
+  const deferral = store.deferrals.get(h.id);
+  const deferredToday = isDeferredOn(h, store, today);
   const restToday =
-    today < statsStart(h, store.logs) || skippedToday || (todayPlan?.type === "interval" && !todayDue && todayVal === undefined);
+    today < statsStart(h, store.logs) || skippedToday || deferredToday || (todayPlan?.type === "interval" && !todayDue && todayVal === undefined);
   const avatar = el("button", "avatar" + (metToday ? " done" : "") + (restToday ? " rest" : ""));
   avatar.type = "button";
   avatar.disabled = restToday;
+  const deferredLabel = deferredToday && deferral ? t.deferredUntil(shortDateLabel(deferral.to)) : "";
   const avatarLabel = restToday
-    ? `${h.name} · ${skippedToday ? t.skipped : t.restToday}`
+    ? `${h.name} · ${deferredToday ? deferredLabel : skippedToday ? t.skipped : t.restToday}`
     : h.numeric ? `${t.record} ${h.name} ${today}` : t.valueAria(h.name, today, metToday);
   avatar.setAttribute("aria-label", avatarLabel);
   avatar.title = avatarLabel;
-  avatar.append(metToday ? icon("check") : habitGlyph(h));
+  avatar.append(metToday ? icon("check") : deferredToday ? icon("clock") : habitGlyph(h));
   avatar.addEventListener("click", () => {
     if (!restToday) onCheck(h, today);
   });
@@ -318,14 +335,26 @@ function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HT
     done: t.statusDone, skipped: t.statusSkipped, missed: t.statusMissed,
     pending: t.statusPending, none: t.statusNone,
   }[li.status];
-  const lastNote = el("span", "last-note", li.date ? t.lastNote(li.date.slice(5), statusLabel) : statusLabel);
+  const lastNote = el(
+    "span",
+    "last-note",
+    deferredToday && deferral ? deferredLabel : li.date ? t.lastNote(li.date.slice(5), statusLabel) : statusLabel,
+  );
   nameLine.append(nameBtn, lastNote);
   const meta = el("div", "meta");
-  const goal = el(
-    "span",
-    "goal" + (skippedToday ? " skipped" : restToday ? " rest" : ""),
-    goalText(h, today),
-  );
+  const canCancelDefer = deferredToday && !!deferral;
+  const goalCls = "goal" + (deferredToday ? " rest" : skippedToday ? " skipped" : restToday ? " rest" : "");
+  let goal: HTMLElement;
+  if (canCancelDefer) {
+    const btn = el("button", goalCls + " defer-cancel", goalText(h, today));
+    btn.type = "button";
+    btn.title = t.cancelDefer;
+    btn.setAttribute("aria-label", `${h.name} ${t.cancelDefer}`);
+    btn.onclick = () => void cancelDefer(h);
+    goal = btn;
+  } else {
+    goal = el("span", goalCls, goalText(h, today));
+  }
   const total = el("span", "total");
   total.append(el("span", "", `${t.totalLabel} ${totalDays(h, store)}${t.dayShort}`));
   const sk = streak(h, store, today, ws);
@@ -334,13 +363,30 @@ function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HT
   meta.append(goal, total, st);
   info.append(nameLine, meta);
 
+  const actions = el("div", "row-actions");
+  const pinBtn = el("button", "pin-btn");
+  pinBtn.type = "button";
+  pinBtn.setAttribute("aria-pressed", String(h.pinned === true));
+  pinBtn.setAttribute("aria-label", t.pinAria(h.name, h.pinned === true));
+  pinBtn.title = h.pinned ? t.pinnedTitle : t.pinTitle;
+  pinBtn.append(icon("star", 18));
+  pinBtn.onclick = () => void togglePin(h);
+  actions.append(pinBtn);
   if (pendingToday(h, store, today)) {
+    const postponeBtn = store.settings.deferEnabled ? action(t.postpone, "text", "postpone-btn") : null;
+    if (postponeBtn) {
+      postponeBtn.setAttribute("aria-label", t.postponeAria(h.name));
+      postponeBtn.title = t.postpone;
+      postponeBtn.onclick = () => void postponeHabit(h);
+    }
     const skipBtn = action(t.skipThis, "text", "skip-btn");
     skipBtn.title = t.skipTitle(today);
     skipBtn.setAttribute("aria-label", `${h.name} ${t.skipThis}`);
     skipBtn.onclick = () => void writeDay(h, today, "skip");
-    info.append(skipBtn);
+    if (postponeBtn) actions.append(postponeBtn);
+    actions.append(skipBtn);
   }
+  info.append(actions);
 
   const week = el("div", "week");
   const ss = statsStart(h, store.logs);
@@ -353,27 +399,33 @@ function renderHabitRow(h: Habit, dates: string[], today: string, ws: 0 | 1): HT
     const val = logOf(store.logs, h.id, d);
     const met = !!rule && metValue(h, rule.plan, val);
     const skipped = isSkipped(store, h.id, d);
+    const deferred = isDeferredOn(h, store, d);
     const dueRaw = isDueRaw(h, store, d, ws);
-    const skip = !skipped && rule?.plan.type === "interval" && d >= ss && !dueRaw && val === undefined;
+    const skip = !skipped && !deferred && rule?.plan.type === "interval" && d >= ss && !dueRaw && val === undefined;
     const dot = el(
       "button",
       "dot" +
         (met ? " done" : val !== undefined && h.numeric ? " partial" : "") +
         (skipped ? " skipped" : "") +
+        (deferred ? " deferred" : "") +
         (skip ? " skip" : ""),
     );
     dot.type = "button";
-    dot.disabled = d > today || d < ss || skip;
+    dot.disabled = d > today || d < ss || skip || deferred;
     const dotLabel = skipped
       ? `${h.name} ${d} ${t.undoSkip}`
-      : skip
-        ? `${h.name} ${d} ${t.restToday}`
-        : h.numeric ? `${t.record} ${h.name} ${d} · ${fmtNum(val ?? 0)} ${h.goal?.unit ?? ""}` : t.valueAria(h.name, d, met);
+      : deferred
+        ? `${h.name} ${d} ${t.deferredPill}`
+        : skip
+          ? `${h.name} ${d} ${t.restToday}`
+          : h.numeric ? `${t.record} ${h.name} ${d} · ${fmtNum(val ?? 0)} ${h.goal?.unit ?? ""}` : t.valueAria(h.name, d, met);
     dot.setAttribute("aria-label", dotLabel);
     dot.title = dotLabel;
     const mark = el("span", "dot-mark");
     if (met) {
       mark.append(icon("check", 14));
+    } else if (deferred) {
+      mark.append(arrowRight(16));
     } else if (skipped || skip) {
       mark.append(icon("x", 12));
     } else if (val !== undefined && h.numeric) {
@@ -405,6 +457,7 @@ async function writeDay(h: Habit, date: string, op: "skip" | "unskip" | "set" | 
     else if (op === "clear") await clearLog(h.id, date);
     else await saveLog(h.id, date, 1);
     await refresh();
+    void requestSync();
   } catch (e) {
     showError(e);
   } finally {
@@ -418,12 +471,262 @@ async function onCheck(h: Habit, date: string): Promise<void> {
     return writeDay(h, date, logOf(state.store.logs, h.id, date) === undefined ? "set" : "clear");
   }
   try {
-    await openAmount(h.id, date);
+    const saved = await openAmount(h.id, date);
     await refresh();
+    if (saved) void requestSync();
   } catch (error) {
     showError(error);
   }
 }
+
+async function postponeHabit(h: Habit): Promise<void> {
+  if (!state.store.settings.deferEnabled) return;
+  try {
+    const saved = await openPostpone(h, state.today);
+    await refresh();
+    if (saved) void requestSync();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+const cancellingDefer = new Set<string>();
+
+async function cancelDefer(h: Habit): Promise<void> {
+  if (cancellingDefer.has(h.id)) return;
+  cancellingDefer.add(h.id);
+  try {
+    const raw = await nt.storage.get(deferKey(h.id));
+    if (raw && typeof raw === "object") {
+      const { from, to } = raw as { from?: unknown; to?: unknown };
+      const today = todayStr();
+      // Cancelling on a day inside the deferral window brings the occurrence back today.
+      if (typeof from === "string" && typeof to === "string" && today >= from && today < to && from < today) {
+        await nt.storage.set(deferKey(h.id), { from, to: today } as never);
+      } else {
+        await nt.storage.remove(deferKey(h.id));
+      }
+    }
+    await refresh();
+    void requestSync();
+  } catch (error) {
+    showError(error);
+  } finally {
+    cancellingDefer.delete(h.id);
+  }
+}
+
+/* ---------- pin & drag order ---------- */
+
+const writingOrder = new Set<string>();
+
+async function togglePin(h: Habit): Promise<void> {
+  if (writingOrder.has(h.id)) return;
+  writingOrder.add(h.id);
+  try {
+    const raw = await nt.storage.get(habitKey(h.id));
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const next = { ...(raw as Record<string, unknown>) };
+    if ((raw as { pinned?: unknown }).pinned === true) delete next.pinned;
+    else next.pinned = true;
+    await nt.storage.set(habitKey(h.id), next as never);
+    await refresh();
+  } catch (error) {
+    showError(error);
+  } finally {
+    writingOrder.delete(h.id);
+  }
+}
+
+async function saveOrder(id: string, order: number): Promise<void> {
+  const raw = await nt.storage.get(habitKey(id));
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  await nt.storage.set(habitKey(id), { ...(raw as Record<string, unknown>), order } as never);
+}
+
+/** Renumber every habit by its current shown order (only used when the gap between neighbours runs out). */
+async function renumberOrders(): Promise<void> {
+  const all = [...state.store.habits].sort(compareHabits);
+  const raws = await Promise.all(all.map((h) => nt.storage.get(habitKey(h.id))));
+  for (let i = 0; i < all.length; i++) {
+    if (all[i].order === i) continue;
+    const raw = raws[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    await nt.storage.set(habitKey(all[i].id), { ...(raw as Record<string, unknown>), order: i } as never);
+  }
+}
+
+/** Move `id` to the slot between `prevId` and `nextId` (either may be absent) within its pin group. */
+async function moveHabit(id: string, prevId: string | null, nextId: string | null): Promise<void> {
+  if (writingOrder.has(id)) return;
+  writingOrder.add(id);
+  try {
+    const all = [...state.store.habits].sort(compareHabits);
+    const self = all.find((h) => h.id === id);
+    if (!self) return;
+    const pinned = self.pinned === true;
+    const same = all.filter((h) => h.id !== id && (h.pinned === true) === pinned);
+    const prev = prevId ? same.find((h) => h.id === prevId) : undefined;
+    const next = nextId ? same.find((h) => h.id === nextId) : undefined;
+    let order: number;
+    if (!prev && !next) return;
+    if (!prev) {
+      order = next!.order - 1;
+      if (same.length) order = Math.min(...same.map((h) => h.order)) - 1;
+    } else if (!next) {
+      order = Math.max(...same.map((h) => h.order)) + 1;
+    } else if (Math.abs(next.order - prev.order) > 1e-6) {
+      order = (prev.order + next.order) / 2;
+    } else {
+      await renumberOrders();
+      await refresh();
+      const refreshed = [...state.store.habits].sort(compareHabits);
+      const p2 = refreshed.find((h) => h.id === prev.id)!;
+      const n2 = refreshed.find((h) => h.id === next.id)!;
+      order = (p2.order + n2.order) / 2;
+    }
+    await saveOrder(id, order);
+    await refresh();
+  } catch (error) {
+    showError(error);
+  } finally {
+    writingOrder.delete(id);
+  }
+}
+
+interface DragState {
+  id: string;
+  pinned: boolean;
+  pointerId: number;
+  touch: boolean;
+  startX: number;
+  startY: number;
+  lastY: number;
+  row: HTMLElement;
+  timer: number | null;
+  active: boolean;
+  index: number;
+}
+
+let drag: DragState | null = null;
+let suppressClick = false;
+
+function habitByRow(row: HTMLElement): Habit | undefined {
+  return state.store.habits.find((h) => h.id === row.dataset.habitId);
+}
+
+function dragRows(pinned: boolean, excludeId: string): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".matrix .habit[data-habit-id]")].filter(
+    (r) => r.dataset.habitId !== excludeId && (r.dataset.pinned === "1") === pinned,
+  );
+}
+
+function paintDrop(index: number): void {
+  if (!drag) return;
+  drag.index = index;
+  const rows = dragRows(drag.pinned, drag.id);
+  rows.forEach((r, i) => {
+    r.classList.toggle("drop-target", i === index);
+    r.classList.toggle("drop-after", index >= rows.length && i === rows.length - 1);
+  });
+}
+
+function startDrag(): void {
+  if (!drag || drag.active) return;
+  drag.active = true;
+  if (drag.timer !== null) { window.clearTimeout(drag.timer); drag.timer = null; }
+  drag.row.classList.add("is-dragging");
+  document.documentElement.classList.add("life-dragging");
+  updateDrop(drag.lastY);
+}
+
+function dropIndexAt(y: number): number {
+  if (!drag) return 0;
+  const rows = dragRows(drag.pinned, drag.id);
+  for (let i = 0; i < rows.length; i++) {
+    const rect = rows[i].getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return i;
+  }
+  return rows.length;
+}
+
+function updateDrop(y: number): void {
+  if (!drag?.active) return;
+  paintDrop(dropIndexAt(y));
+}
+
+function clearDrag(d: DragState): void {
+  if (d.timer !== null) window.clearTimeout(d.timer);
+  d.row.classList.remove("is-dragging");
+  document.documentElement.classList.remove("life-dragging");
+  for (const r of document.querySelectorAll(".matrix .habit")) r.classList.remove("drop-target", "drop-after");
+}
+
+function endDrag(commit: boolean): void {
+  const d = drag;
+  if (!d) return;
+  clearDrag(d);
+  drag = null;
+  if (!d.active) return;
+  suppressClick = true;
+  window.setTimeout(() => { suppressClick = false; }, 350);
+  if (!commit) return;
+  const rows = document.querySelectorAll<HTMLElement>(".matrix .habit[data-habit-id]");
+  const same = [...rows].filter((r) => r.dataset.habitId !== d.id && (r.dataset.pinned === "1") === d.pinned);
+  const idx = Math.min(Math.max(d.index, 0), same.length);
+  const prev = idx > 0 ? habitByRow(same[idx - 1]) : undefined;
+  const next = idx < same.length ? habitByRow(same[idx]) : undefined;
+  void moveHabit(d.id, prev?.id ?? null, next?.id ?? null);
+}
+
+const appRoot = document.getElementById("app")!;
+appRoot.addEventListener("pointerdown", (event) => {
+  if (state.view !== "list" || suppressClick || drag || event.button !== 0) return;
+  const target = event.target as HTMLElement | null;
+  if (!target || target.closest("button, nt-button, a, input, select, nt-select, nt-segmented, nt-switch, nt-chip")) return;
+  const row = target.closest<HTMLElement>(".matrix .habit[data-habit-id]");
+  if (!row || !appRoot.contains(row)) return;
+  const id = row.dataset.habitId;
+  if (!id) return;
+  const pinned = row.dataset.pinned === "1";
+  if (!dragRows(pinned, id).length) return;
+  const touch = event.pointerType === "touch" || event.pointerType === "pen";
+  drag = {
+    id, pinned, pointerId: event.pointerId, touch,
+    startX: event.clientX, startY: event.clientY, lastY: event.clientY,
+    row, timer: null, active: false, index: 0,
+  };
+  if (touch) {
+    drag.timer = window.setTimeout(() => { if (drag && !drag.active) startDrag(); }, 260);
+  }
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  drag.lastY = event.clientY;
+  if (!drag.active) {
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <= 9) return;
+    if (drag.touch) { endDrag(false); return; }
+    startDrag();
+  }
+  event.preventDefault();
+  updateDrop(event.clientY);
+}, { passive: false });
+
+document.addEventListener("pointerup", (event) => {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  if (drag.active) event.preventDefault();
+  endDrag(true);
+});
+
+document.addEventListener("pointercancel", (event) => {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  endDrag(false);
+});
+
+document.addEventListener("touchmove", (event) => {
+  if (drag?.active && event.cancelable) event.preventDefault();
+}, { passive: false });
 
 /* ---------- form ---------- */
 
@@ -782,6 +1085,7 @@ async function submitForm(errEl: HTMLElement, saveBtn: HTMLElement): Promise<voi
     }
     state.group = null;
     await refresh();
+    void requestSync();
     if (state.form === f) backToList();
   } catch (e) {
     saveBtn.removeAttribute("disabled");
@@ -809,6 +1113,7 @@ async function deleteEditing(errEl: HTMLElement): Promise<void> {
   try {
     await removeHabit(h);
     await refresh();
+    void requestSync();
     if (state.form === f) backToList();
   } catch (e) {
     errEl.textContent = e instanceof Error ? e.message : String(e);

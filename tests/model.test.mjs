@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addDays, cleanDeleted, daySummary, diffDays, isDueRaw, lastInfo, loadStore, logKey,
-  logMapKey, metOn, pendingToday, recordAmount, removeHabit, ruleAt, startOfWeek, streak,
+  addDays, cleanDeleted, daySummary, deferHabit, diffDays, isDeferredOn, isDueRaw, lastInfo, loadStore,
+  logKey, logMapKey, metOn, pendingToday, recordAmount, removeHabit, ruleAt, saveLog, startOfWeek, streak,
   todayStr, totalDays, weekDates,
 } from "../src/model.ts";
 
@@ -48,6 +48,12 @@ test("legacy keys work with same-key edits, records and settings", async () => {
   assert.equal(metOn(h, after.logs, date), true);
   assert.equal(lastInfo(h, after, date, 1).status, "done");
   assert.deepEqual(daySummary(after, date, 1), { done: 1, due: 1 });
+  assert.equal(after.settings.syncEnabled, false);
+  assert.equal(after.settings.deferEnabled, false);
+  map.set("settings", { weekStart: 0, syncEnabled: true, deferEnabled: true });
+  const on = await loadStore();
+  assert.equal(on.settings.syncEnabled, true);
+  assert.equal(on.settings.deferEnabled, true);
 });
 
 test("numeric updates read fresh amounts, preserve excess and reject stale inputs", async () => {
@@ -133,4 +139,83 @@ test("cleanup is bounded, resumes and never deletes an unrelated out-of-order lo
   assert.equal(map.size,15);
   await cleanDeleted();
   assert.deepEqual([...map.keys()],[other]);
+});
+
+test("pinned habits sort above unpinned ones and only valid deferrals load", async () => {
+  const a = { ...habit({ type: "daily" }, "a"), name: "A", order: 0, createdAt: 1 };
+  const b = { ...habit({ type: "daily" }, "b"), name: "B", order: 1, createdAt: 2, pinned: true };
+  const c = { ...habit({ type: "daily" }, "c"), name: "C", order: 2, createdAt: 3 };
+  db({ "habit:a": a, "habit:b": b, "habit:c": c,
+    "defer:a": { from: date, to: addDays(date, 3) },
+    "defer:b": { from: date, to: "2026-12-01" },
+    "defer:c": "bad" });
+  const store = await loadStore();
+  assert.deepEqual(store.habits.map(h => h.id), ["b", "a", "c"]);
+  assert.equal(store.habits[0].pinned, true);
+  assert.deepEqual(store.deferrals.get("a"), { from: date, to: addDays(date, 3) });
+  assert.equal(store.deferrals.has("b"), false);
+  assert.equal(store.deferrals.has("c"), false);
+  assert.equal(pendingToday(c, store, date), true);
+});
+
+test("deferring snoozes without missing or breaking the streak, then returns on the target day", async () => {
+  const h = habit({ type: "daily" });
+  db({ "habit:old8char": h, [logKey(h.id, addDays(date, -2))]: 1, [logKey(h.id, addDays(date, -1))]: 1 });
+  await deferHabit(h.id, date, addDays(date, 2));
+  let store = await loadStore();
+  const target = addDays(date, 2);
+  assert.equal(store.deferrals.get(h.id).to, target);
+  assert.equal(isDeferredOn(h, store, date), true);
+  assert.equal(pendingToday(h, store, date), false);
+  assert.equal(pendingToday(h, store, addDays(date, 1)), false);
+  assert.equal(isDueRaw(h, store, date, 0), false);
+  assert.deepEqual(daySummary(store, date, 0), { due: 0, done: 0 });
+  assert.equal(streak(h, store, date, 0).n, 2);
+  // target day: due and pending again; not yet met keeps the streak (today's grace)
+  assert.equal(pendingToday(h, store, target), true);
+  assert.equal(isDeferredOn(h, store, target), false);
+  assert.equal(isDueRaw(h, store, target, 0), true);
+  assert.deepEqual(daySummary(store, target, 0), { due: 1, done: 0 });
+  assert.equal(lastInfo(h, store, target, 0).status, "pending");
+  assert.equal(streak(h, store, target, 0).n, 2);
+  // meeting the target day counts as the next scheduled success and skips the snoozed days
+  await saveLog(h.id, target, 1);
+  store = await loadStore();
+  assert.equal(pendingToday(h, store, target), false);
+  assert.equal(streak(h, store, target, 0).n, 3);
+  // days after the target follow the normal schedule again
+  assert.equal(isDueRaw(h, store, addDays(target, 1), 0), true);
+});
+
+test("a free habit can be deferred and comes back due on the target day without counting as planned", async () => {
+  const h = habit({ type: "free" });
+  db({ "habit:old8char": h });
+  await deferHabit(h.id, date, addDays(date, 1));
+  const store = await loadStore();
+  const target = addDays(date, 1);
+  assert.equal(pendingToday(h, store, date), false);
+  assert.equal(pendingToday(h, store, target), true);
+  assert.equal(isDueRaw(h, store, target, 0), false);
+  assert.deepEqual(daySummary(store, target, 0), { due: 0, done: 0 });
+});
+
+test("deferring a rolling interval keeps the streak through the gap up to the target", async () => {
+  const h = habit({ type: "interval", every: 3, rolling: true });
+  db({ "habit:old8char": h, [logKey(h.id, "2026-12-26")]: 1 });
+  await deferHabit(h.id, date, "2026-12-31");
+  let store = await loadStore();
+  assert.equal(streak(h, store, date, 0).n, 1);
+  assert.equal(streak(h, store, addDays(date, 1), 0).n, 1);
+  assert.equal(pendingToday(h, store, "2026-12-31"), true);
+  await saveLog(h.id, "2026-12-31", 1);
+  store = await loadStore("2026-12-31");
+  assert.equal(streak(h, store, "2026-12-31", 0).n, 2);
+});
+
+test("cleaning a deleted habit also removes its deferral", async () => {
+  const h = habit();
+  const map = db({ "habit:old8char": h, "defer:old8char": { from: date, to: addDays(date, 2) } });
+  await removeHabit(h);
+  await cleanDeleted();
+  assert.equal(map.has("defer:old8char"), false);
 });
